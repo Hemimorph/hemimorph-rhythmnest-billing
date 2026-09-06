@@ -43,6 +43,9 @@ private data class GuestProfileUpdateRequest(
 )
 
 @Serializable
+private data class GuestProfileResponse(val contact: String)
+
+@Serializable
 private data class BalanceAdjustmentRequest(
     @JsonSchema.Description("Signed balance adjustment. $MINOR_UNIT_DESCRIPTION")
     val delta: Long,
@@ -236,6 +239,32 @@ fun Application.configureRouting() {
                     )
                 }
                 route("/{userId}") {
+                    get("/profile") {
+                        val requestedAtMs = call.requireRequestTimestamp()
+                        val userId = call.requireUserId()
+                        val operatorId = call.requireOperatorId()
+                        val profile = databaseQueue.guestProfile(
+                            userId,
+                            operatorId,
+                            requestedAtMs,
+                        ).requireAllowed()
+                        val contact = profile.contact
+                        if (contact == null) {
+                            call.respond(HttpStatusCode.NoContent)
+                            return@get
+                        }
+                        call.respond(GuestProfileResponse(contact))
+                    }.describe {
+                        documentedOperation("Get guest profile", "guest", userId = true, operatorId = true)
+                        optionalJsonResponses<GuestProfileResponse>(
+                            "Stored guest contact",
+                            "Guest has no stored contact",
+                            HttpStatusCode.BadRequest,
+                            HttpStatusCode.Unauthorized,
+                            HttpStatusCode.Forbidden,
+                            HttpStatusCode.Conflict,
+                        )
+                    }
                     put("/profile") {
                         val requestedAtMs = call.requireRequestTimestamp()
                         val userId = call.requireUserId()
@@ -608,6 +637,28 @@ private inline fun <reified T : Any> Operation.Builder.jsonResponses(
         status {
             description = responseDescription
             schema = jsonSchema<T>()
+        }
+        errors.forEach { error ->
+            error {
+                description = error.description
+                schema = jsonSchema<ApiError>()
+            }
+        }
+    }
+}
+
+private inline fun <reified T : Any> Operation.Builder.optionalJsonResponses(
+    responseDescription: String,
+    emptyDescription: String,
+    vararg errors: HttpStatusCode,
+) {
+    responses {
+        HttpStatusCode.OK {
+            description = responseDescription
+            schema = jsonSchema<T>()
+        }
+        HttpStatusCode.NoContent {
+            description = emptyDescription
         }
         errors.forEach { error ->
             error {

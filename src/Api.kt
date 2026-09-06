@@ -4,6 +4,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
@@ -39,10 +40,7 @@ private val DetailedCallLogging = createApplicationPlugin("DetailedCallLogging")
         val body = if (call.request.httpMethod in MethodsWithBodies) {
             val receivedBody = runCatching { call.receiveText() }
                 .getOrElse { "<unavailable:${it::class.simpleName}>" }
-            if (call.request.httpMethod == HttpMethod.Put &&
-                call.request.path().startsWith("/guest/") &&
-                call.request.path().endsWith("/profile")
-            ) {
+            if (call.request.httpMethod == HttpMethod.Put && call.isGuestProfileRoute()) {
                 "<redacted>"
             } else {
                 receivedBody
@@ -53,10 +51,17 @@ private val DetailedCallLogging = createApplicationPlugin("DetailedCallLogging")
         call.attributes.put(RequestBodyKey, body.toSafeLogValue())
     }
     onCallRespond { call, body ->
-        val responseBody = if (call.response.status() == HttpStatusCode.NoContent) "<empty>" else body.toString()
+        val responseBody = when {
+            call.response.status() == HttpStatusCode.NoContent -> "<empty>"
+            call.isGuestProfileRoute() -> "<redacted>"
+            else -> body.toString()
+        }
         call.attributes.put(ResponseBodyKey, responseBody.toSafeLogValue())
     }
 }
+
+private fun ApplicationCall.isGuestProfileRoute(): Boolean =
+    request.path().startsWith("/guest/") && request.path().endsWith("/profile")
 
 @Serializable
 data class ApiError(val error: String)

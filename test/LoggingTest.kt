@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.put
@@ -48,19 +49,27 @@ class LoggingTest {
             testApplication {
                 application { testRootModule("test-token") }
 
+                val requestedAtMs = System.currentTimeMillis()
                 client.put("/guest/guest/profile") {
                     bearerAuth("test-token")
                     header("X-Operator-Id", "guest")
-                    header("X-Request-Timestamp", System.currentTimeMillis())
+                    header("X-Request-Timestamp", requestedAtMs)
                     contentType(ContentType.Application.Json)
                     setBody("""{"contact":"private-phone-or-qq"}""")
+                }
+                client.get("/guest/guest/profile") {
+                    bearerAuth("test-token")
+                    header("X-Operator-Id", "guest")
+                    header("X-Request-Timestamp", requestedAtMs + 1)
                 }
             }
         }
 
-        val message = messages.single { it.startsWith("HTTP request method=PUT") }
-        assertTrue(message.contains("requestBody=<redacted>"))
-        assertFalse(message.contains("private-phone-or-qq"))
+        val updateMessage = messages.single { it.startsWith("HTTP request method=PUT") }
+        val queryMessage = messages.single { it.startsWith("HTTP request method=GET") }
+        assertTrue(updateMessage.contains("requestBody=<redacted>"))
+        assertTrue(queryMessage.contains("responseBody=<redacted>"))
+        assertTrue(messages.none { it.contains("private-phone-or-qq") })
     }
 
     @Test
@@ -90,6 +99,7 @@ class LoggingTest {
             captureLogs(DatabaseQueue::class.java.name) {
                 runBlocking {
                     queue.updateGuestProfile("guest", "guest", "private-phone-or-qq", 1_000)
+                    queue.guestProfile("guest", "guest", 1_001)
                 }
             }
         } finally {
@@ -97,6 +107,7 @@ class LoggingTest {
         }
 
         assertTrue(messages.any { it.contains("operation=updateGuestProfile") })
+        assertTrue(messages.any { it.contains("operation=guestProfile") })
         assertTrue(messages.none { it.contains("private-phone-or-qq") })
     }
 

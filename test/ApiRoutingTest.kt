@@ -19,6 +19,7 @@ import kotlin.test.assertTrue
 
 class ApiRoutingTest {
     private val routes = listOf(
+        HttpMethod.Get to "/guest/user/profile",
         HttpMethod.Put to "/guest/user/profile",
         HttpMethod.Put to "/guest/user/login",
         HttpMethod.Put to "/guest/user/logout",
@@ -164,22 +165,39 @@ class ApiRoutingTest {
 
         try {
             val requestedAtMs = System.currentTimeMillis()
+            val missing = client.request("/guest/missing/profile") {
+                method = HttpMethod.Get
+                bearerAuth("test-token")
+                header("X-Operator-Id", "missing")
+                header("X-Request-Timestamp", requestedAtMs)
+            }
+            assertEquals(HttpStatusCode.NoContent, missing.status)
+
             val created = client.request("/guest/guest/profile") {
                 method = HttpMethod.Put
                 bearerAuth("test-token")
                 header("X-Operator-Id", "guest")
-                header("X-Request-Timestamp", requestedAtMs)
+                header("X-Request-Timestamp", requestedAtMs + 1)
                 contentType(ContentType.Application.Json)
                 setBody("""{"contact":" 13800138000 "}""")
             }
             assertEquals(HttpStatusCode.NoContent, created.status)
             assertEquals("13800138000", queue.storedContact("guest"))
 
+            val fetched = client.request("/guest/guest/profile") {
+                method = HttpMethod.Get
+                bearerAuth("test-token")
+                header("X-Operator-Id", "guest")
+                header("X-Request-Timestamp", requestedAtMs + 2)
+            }
+            assertEquals(HttpStatusCode.OK, fetched.status)
+            assertEquals("""{"contact":"13800138000"}""", fetched.bodyAsText())
+
             val omitted = client.request("/guest/guest/profile") {
                 method = HttpMethod.Put
                 bearerAuth("test-token")
                 header("X-Operator-Id", "guest")
-                header("X-Request-Timestamp", requestedAtMs + 1)
+                header("X-Request-Timestamp", requestedAtMs + 3)
                 contentType(ContentType.Application.Json)
                 setBody("{}")
             }
@@ -190,7 +208,7 @@ class ApiRoutingTest {
                 method = HttpMethod.Put
                 bearerAuth("test-token")
                 header("X-Operator-Id", "guest")
-                header("X-Request-Timestamp", requestedAtMs + 2)
+                header("X-Request-Timestamp", requestedAtMs + 4)
                 contentType(ContentType.Application.Json)
                 setBody("""{"contact":null}""")
             }
@@ -201,23 +219,39 @@ class ApiRoutingTest {
                 method = HttpMethod.Put
                 bearerAuth("test-token")
                 header("X-Operator-Id", "outsider")
-                header("X-Request-Timestamp", requestedAtMs + 3)
+                header("X-Request-Timestamp", requestedAtMs + 5)
                 contentType(ContentType.Application.Json)
                 setBody("""{"contact":"should-not-be-stored"}""")
             }
             assertEquals(HttpStatusCode.Forbidden, denied.status)
             assertEquals("13800138000", queue.storedContact("guest"))
 
+            val deniedRead = client.request("/guest/guest/profile") {
+                method = HttpMethod.Get
+                bearerAuth("test-token")
+                header("X-Operator-Id", "outsider")
+                header("X-Request-Timestamp", requestedAtMs + 6)
+            }
+            assertEquals(HttpStatusCode.Forbidden, deniedRead.status)
+
             val cleared = client.request("/guest/guest/profile") {
                 method = HttpMethod.Put
                 bearerAuth("test-token")
                 header("X-Operator-Id", "admin")
-                header("X-Request-Timestamp", requestedAtMs + 4)
+                header("X-Request-Timestamp", requestedAtMs + 7)
                 contentType(ContentType.Application.Json)
                 setBody("""{"contact":"   "}""")
             }
             assertEquals(HttpStatusCode.NoContent, cleared.status)
             assertEquals(null, queue.storedContact("guest"))
+
+            val empty = client.request("/guest/guest/profile") {
+                method = HttpMethod.Get
+                bearerAuth("test-token")
+                header("X-Operator-Id", "admin")
+                header("X-Request-Timestamp", requestedAtMs + 8)
+            }
+            assertEquals(HttpStatusCode.NoContent, empty.status)
         } finally {
             queue.shutdown()
         }

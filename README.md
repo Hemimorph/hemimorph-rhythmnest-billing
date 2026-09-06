@@ -96,8 +96,8 @@ local rate-period boundary falls inside a unit, the new rate starts at the next
 entry-aligned unit; a final partial unit is charged as one started unit.
 
 Guest phone numbers, QQ numbers, or other contact text are stored in the
-nullable `balances.contact` column. The API only provides a write operation for
-this field; administrators can query it directly when needed:
+nullable `balances.contact` column. The API provides authenticated read and
+write operations for this field; administrators can also query it directly:
 
 ```sql
 SELECT user_id, contact FROM balances;

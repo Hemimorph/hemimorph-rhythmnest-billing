@@ -47,6 +47,10 @@ data class ActiveGuest(
     val enteredAtMs: Long,
 )
 
+data class GuestProfile(val contact: String?) {
+    override fun toString(): String = "GuestProfile(contact=<redacted>)"
+}
+
 data class BalanceAdjustment(
     val requestedAtMs: Long,
     val operatorId: String,
@@ -211,6 +215,29 @@ suspend fun DatabaseQueue.logout(
 
 suspend fun DatabaseQueue.guestCount(): Long = execute("guestCount") {
     ActiveGuests.selectAll().count()
+}
+
+suspend fun DatabaseQueue.guestProfile(
+    targetId: String,
+    operatorId: String,
+    requestedAtMs: Long,
+): AccessResult<GuestProfile> = write(
+    "guestProfile",
+    mapOf(
+        "targetId" to targetId,
+        "operatorId" to operatorId,
+        "requestedAtMs" to requestedAtMs,
+    ),
+) {
+    if (!canOperateGuest(operatorId, targetId)) {
+        return@write AccessResult(false, null)
+    }
+
+    val contact = Balances.selectAll()
+        .where { Balances.userId eq targetId }
+        .singleOrNull()
+        ?.get(Balances.contact)
+    AccessResult(true, GuestProfile(contact))
 }
 
 suspend fun DatabaseQueue.updateGuestProfile(
