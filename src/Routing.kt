@@ -46,6 +46,12 @@ private data class GuestProfileUpdateRequest(
 private data class GuestProfileResponse(val contact: String)
 
 @Serializable
+private data class AdministratorStatusResponse(
+    val userId: String,
+    val isAdministrator: Boolean,
+)
+
+@Serializable
 private data class BalanceAdjustmentRequest(
     @JsonSchema.Description("Signed balance adjustment. $MINOR_UNIT_DESCRIPTION")
     val delta: Long,
@@ -490,6 +496,18 @@ fun Application.configureRouting() {
             }
 
             route("/admin/{userId}") {
+                get {
+                    val userId = call.requireUserId()
+                    call.respond(AdministratorStatusResponse(userId, databaseQueue.isAdministrator(userId)))
+                }.describe {
+                    documentedOperation("Get administrator status", "admin", userId = true)
+                    jsonResponses<AdministratorStatusResponse>(
+                        HttpStatusCode.OK,
+                        "Whether the user is an administrator",
+                        HttpStatusCode.BadRequest,
+                        HttpStatusCode.Unauthorized,
+                    )
+                }
                 put {
                     val requestedAtMs = call.requireRequestTimestamp()
                     val userId = call.requireUserId()

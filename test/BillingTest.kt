@@ -146,9 +146,13 @@ class BillingTest {
 
     @Test
     fun `administrator changes are idempotent and recorded`() = withDatabase { queue ->
+        assertTrue(queue.isAdministrator("admin"))
+        assertFalse(queue.isAdministrator("second-admin"))
         assertEquals(MutationResult.APPLIED, queue.addAdministrator("second-admin", "admin", "add", 1_000))
+        assertTrue(queue.isAdministrator("second-admin"))
         assertEquals(MutationResult.NO_CHANGE, queue.addAdministrator("second-admin", "admin", "duplicate", 1_001))
         assertEquals(MutationResult.APPLIED, queue.deleteAdministrator("second-admin", "admin", "remove", 1_002))
+        assertFalse(queue.isAdministrator("second-admin"))
         assertEquals(MutationResult.NO_CHANGE, queue.deleteAdministrator("second-admin", "admin", "duplicate", 1_003))
 
         val operations = queue.execute {

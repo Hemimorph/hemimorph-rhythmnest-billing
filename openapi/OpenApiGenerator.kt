@@ -41,6 +41,8 @@ fun main(args: Array<String>) {
             check(content.contains("Charge for each started half hour"))
             check(content.contains("contact"))
             check(content.contains("Get guest profile"))
+            check(content.contains("Get administrator status"))
+            check(content.contains("isAdministrator"))
             check(!content.contains("processedAtMs"))
             check(!content.contains("Idempotency-Key"))
 

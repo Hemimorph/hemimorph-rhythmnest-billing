@@ -27,6 +27,7 @@ class ApiRoutingTest {
         HttpMethod.Get to "/guest/user/bill",
         HttpMethod.Get to "/guest/user/balance",
         HttpMethod.Get to "/guest/user/changes",
+        HttpMethod.Get to "/admin/user",
         HttpMethod.Put to "/admin/user",
         HttpMethod.Delete to "/admin/user",
         HttpMethod.Post to "/admin/user/balance",
@@ -57,6 +58,36 @@ class ApiRoutingTest {
         }
 
         assertEquals(HttpStatusCode.Unauthorized, response.status)
+    }
+
+    @Test
+    fun `returns whether a user is an administrator`() = testApplication {
+        val queue = createTestDatabaseQueue()
+        application { rootModule(queue, "test-token") }
+
+        try {
+            val administrator = client.request("/admin/admin") {
+                method = HttpMethod.Get
+                bearerAuth("test-token")
+            }
+            val regularUser = client.request("/admin/guest") {
+                method = HttpMethod.Get
+                bearerAuth("test-token")
+            }
+
+            assertEquals(HttpStatusCode.OK, administrator.status)
+            assertEquals(
+                """{"userId":"admin","isAdministrator":true}""",
+                administrator.bodyAsText(),
+            )
+            assertEquals(HttpStatusCode.OK, regularUser.status)
+            assertEquals(
+                """{"userId":"guest","isAdministrator":false}""",
+                regularUser.bodyAsText(),
+            )
+        } finally {
+            queue.shutdown()
+        }
     }
 
     @Test

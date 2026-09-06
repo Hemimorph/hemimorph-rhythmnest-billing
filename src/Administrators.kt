@@ -6,6 +6,13 @@ import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 
+suspend fun DatabaseQueue.isAdministrator(userId: String): Boolean = execute(
+    "isAdministrator",
+    mapOf("userId" to userId),
+) {
+    isAdministrator(userId)
+}
+
 suspend fun DatabaseQueue.addAdministrator(
     targetId: String,
     operatorId: String,
