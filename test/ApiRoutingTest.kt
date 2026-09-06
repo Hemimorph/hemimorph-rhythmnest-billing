@@ -10,6 +10,8 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.selectAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -17,6 +19,7 @@ import kotlin.test.assertTrue
 
 class ApiRoutingTest {
     private val routes = listOf(
+        HttpMethod.Put to "/guest/user/profile",
         HttpMethod.Put to "/guest/user/login",
         HttpMethod.Put to "/guest/user/logout",
         HttpMethod.Get to "/guest/count",
@@ -149,6 +152,72 @@ class ApiRoutingTest {
 
             assertEquals(HttpStatusCode.Forbidden, response.status)
             assertEquals(0, queue.guestCount())
+        } finally {
+            queue.shutdown()
+        }
+    }
+
+    @Test
+    fun `profile route stores updates preserves and clears contact`() = testApplication {
+        val queue = createTestDatabaseQueue()
+        application { rootModule(queue, "test-token") }
+
+        try {
+            val requestedAtMs = System.currentTimeMillis()
+            val created = client.request("/guest/guest/profile") {
+                method = HttpMethod.Put
+                bearerAuth("test-token")
+                header("X-Operator-Id", "guest")
+                header("X-Request-Timestamp", requestedAtMs)
+                contentType(ContentType.Application.Json)
+                setBody("""{"contact":" 13800138000 "}""")
+            }
+            assertEquals(HttpStatusCode.NoContent, created.status)
+            assertEquals("13800138000", queue.storedContact("guest"))
+
+            val omitted = client.request("/guest/guest/profile") {
+                method = HttpMethod.Put
+                bearerAuth("test-token")
+                header("X-Operator-Id", "guest")
+                header("X-Request-Timestamp", requestedAtMs + 1)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.NoContent, omitted.status)
+            assertEquals("13800138000", queue.storedContact("guest"))
+
+            val explicitNull = client.request("/guest/guest/profile") {
+                method = HttpMethod.Put
+                bearerAuth("test-token")
+                header("X-Operator-Id", "guest")
+                header("X-Request-Timestamp", requestedAtMs + 2)
+                contentType(ContentType.Application.Json)
+                setBody("""{"contact":null}""")
+            }
+            assertEquals(HttpStatusCode.NoContent, explicitNull.status)
+            assertEquals("13800138000", queue.storedContact("guest"))
+
+            val denied = client.request("/guest/guest/profile") {
+                method = HttpMethod.Put
+                bearerAuth("test-token")
+                header("X-Operator-Id", "outsider")
+                header("X-Request-Timestamp", requestedAtMs + 3)
+                contentType(ContentType.Application.Json)
+                setBody("""{"contact":"should-not-be-stored"}""")
+            }
+            assertEquals(HttpStatusCode.Forbidden, denied.status)
+            assertEquals("13800138000", queue.storedContact("guest"))
+
+            val cleared = client.request("/guest/guest/profile") {
+                method = HttpMethod.Put
+                bearerAuth("test-token")
+                header("X-Operator-Id", "admin")
+                header("X-Request-Timestamp", requestedAtMs + 4)
+                contentType(ContentType.Application.Json)
+                setBody("""{"contact":"   "}""")
+            }
+            assertEquals(HttpStatusCode.NoContent, cleared.status)
+            assertEquals(null, queue.storedContact("guest"))
         } finally {
             queue.shutdown()
         }
@@ -364,5 +433,11 @@ class ApiRoutingTest {
         } finally {
             queue.shutdown()
         }
+    }
+
+    private suspend fun DatabaseQueue.storedContact(userId: String): String? = execute {
+        Balances.selectAll()
+            .where { Balances.userId eq userId }
+            .single()[Balances.contact]
     }
 }

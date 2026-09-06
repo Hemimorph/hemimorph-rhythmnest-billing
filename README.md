@@ -95,6 +95,14 @@ time. The rate active at the start of a unit applies to the whole unit. If a
 local rate-period boundary falls inside a unit, the new rate starts at the next
 entry-aligned unit; a final partial unit is charged as one started unit.
 
+Guest phone numbers, QQ numbers, or other contact text are stored in the
+nullable `balances.contact` column. The API only provides a write operation for
+this field; administrators can query it directly when needed:
+
+```sql
+SELECT user_id, contact FROM balances;
+```
+
 ## OpenAPI
 
 Generate the OpenAPI 3.1 document during the build process:

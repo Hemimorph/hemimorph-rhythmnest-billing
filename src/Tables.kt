@@ -13,6 +13,7 @@ enum class OperationType {
     BALANCE_QUERY,
     CHANGES_QUERY,
     BILL_QUERY,
+    GUEST_PROFILE_UPDATE,
     RATE_UPDATE,
     DEBTS_QUERY,
 }
@@ -33,6 +34,7 @@ internal object ActiveGuests : Table("active_guests") {
 internal object Balances : Table("balances") {
     val userId = varchar("user_id", 128)
     val amountMinor = long("amount_minor").default(0)
+    val contact = text("contact").nullable()
 
     override val primaryKey = PrimaryKey(userId)
 }

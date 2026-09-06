@@ -31,6 +31,87 @@ class BillingTest {
     }
 
     @Test
+    fun `guest profile contact is stored updated preserved and cleared`() = withDatabase { queue ->
+        assertEquals(
+            MutationResult.APPLIED,
+            queue.updateGuestProfile("guest", "guest", " 13800138000 ", 1_000),
+        )
+        var balance = queue.execute {
+            Balances.selectAll()
+                .where { Balances.userId eq "guest" }
+                .single()
+        }
+        assertEquals(0L, balance[Balances.amountMinor])
+        assertEquals("13800138000", balance[Balances.contact])
+
+        assertEquals(
+            MutationResult.NO_CHANGE,
+            queue.updateGuestProfile("guest", "guest", null, 1_001),
+        )
+        assertEquals(
+            MutationResult.APPLIED,
+            queue.updateGuestProfile("guest", "guest", "QQ 123456", 1_002),
+        )
+        assertEquals(MutationResult.APPLIED, queue.login("guest", "guest", "enter", 1_003))
+        assertEquals(MutationResult.APPLIED, queue.logout("guest", "guest", "leave", 1_004).status)
+        balance = queue.execute {
+            Balances.selectAll()
+                .where { Balances.userId eq "guest" }
+                .single()
+        }
+        assertEquals("QQ 123456", balance[Balances.contact])
+
+        assertEquals(
+            MutationResult.APPLIED,
+            queue.updateGuestProfile("guest", "guest", "   ", 1_005),
+        )
+        val clearedContact = queue.execute {
+            Balances.selectAll()
+                .where { Balances.userId eq "guest" }
+                .single()[Balances.contact]
+        }
+        assertEquals(null, clearedContact)
+
+        val profileOperations = queue.execute {
+            Operations.selectAll()
+                .where { Operations.type eq OperationType.GUEST_PROFILE_UPDATE }
+                .toList()
+        }
+        assertEquals(3, profileOperations.size)
+        assertTrue(profileOperations.all { it[Operations.note].isEmpty() })
+        assertTrue(profileOperations.none { it[Operations.note].contains("13800138000") })
+        assertTrue(profileOperations.none { it[Operations.note].contains("123456") })
+    }
+
+    @Test
+    fun `guest profile contact requires self or administrator permission`() = withDatabase { queue ->
+        assertEquals(
+            MutationResult.DENIED_PERMISSION,
+            queue.updateGuestProfile("guest", "outsider", "private-contact", 1_000),
+        )
+        val balanceExists = queue.execute {
+            Balances.selectAll()
+                .where { Balances.userId eq "guest" }
+                .singleOrNull() != null
+        }
+        assertFalse(balanceExists)
+
+        val denied = queue.execute {
+            Operations.selectAll()
+                .where { Operations.type eq OperationType.GUEST_PROFILE_UPDATE }
+                .single()
+        }
+        assertFalse(denied[Operations.allowed])
+        assertEquals("NOT_SELF_OR_ADMIN", denied[Operations.note])
+        assertFalse(denied[Operations.note].contains("private-contact"))
+
+        assertEquals(
+            MutationResult.APPLIED,
+            queue.updateGuestProfile("guest", "admin", "QQ 654321", 1_001),
+        )
+    }
+
+    @Test
     fun `same operator cannot perform two effective operations in one millisecond`() = withDatabase { queue ->
         queue.login("first", "admin", "", 1_000)
 

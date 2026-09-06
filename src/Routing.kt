@@ -34,6 +34,15 @@ private const val MINOR_UNIT_DESCRIPTION =
 private data class OperationRequest(val note: String = "")
 
 @Serializable
+private data class GuestProfileUpdateRequest(
+    @JsonSchema.Description(
+        "Optional phone number, QQ number, or other contact text. " +
+            "A non-blank value replaces the stored contact, a blank value clears it, and null or omission preserves it.",
+    )
+    val contact: String? = null,
+)
+
+@Serializable
 private data class BalanceAdjustmentRequest(
     @JsonSchema.Description("Signed balance adjustment. $MINOR_UNIT_DESCRIPTION")
     val delta: Long,
@@ -227,13 +236,37 @@ fun Application.configureRouting() {
                     )
                 }
                 route("/{userId}") {
+                    put("/profile") {
+                        val requestedAtMs = call.requireRequestTimestamp()
+                        val userId = call.requireUserId()
+                        val operatorId = call.requireOperatorId()
+                        val request = call.receive<GuestProfileUpdateRequest>().validated()
+                        databaseQueue.updateGuestProfile(
+                            userId,
+                            operatorId,
+                            request.contact,
+                            requestedAtMs,
+                        ).requireAllowed()
+                        call.respond(HttpStatusCode.NoContent)
+                    }.describe {
+                        documentedOperation("Update guest profile", "guest", userId = true, operatorId = true)
+                        jsonRequest<GuestProfileUpdateRequest>()
+                        emptyResponses(
+                            HttpStatusCode.NoContent,
+                            "Guest profile is stored",
+                            HttpStatusCode.BadRequest,
+                            HttpStatusCode.Unauthorized,
+                            HttpStatusCode.Forbidden,
+                            HttpStatusCode.Conflict,
+                        )
+                    }
                     put("/login") {
                         val requestedAtMs = call.requireRequestTimestamp()
                         val userId = call.requireUserId()
                         val operatorId = call.requireOperatorId()
                         val request = call.receive<OperationRequest>().validated()
                         databaseQueue.login(userId, operatorId, request.note, requestedAtMs).requireAllowed()
-                    call.respond(HttpStatusCode.NoContent)
+                        call.respond(HttpStatusCode.NoContent)
                     }.describe {
                         documentedOperation("Log in guest", "guest", userId = true, operatorId = true)
                         jsonRequest<OperationRequest>()
@@ -653,6 +686,10 @@ private fun ApplicationCall.requireRequestTimestamp(): Long {
 
 private fun OperationRequest.validated(): OperationRequest = copy(
     note = note.trim(),
+)
+
+private fun GuestProfileUpdateRequest.validated(): GuestProfileUpdateRequest = copy(
+    contact = contact?.trim(),
 )
 
 private fun BalanceAdjustmentRequest.validated(): BalanceAdjustmentRequest {

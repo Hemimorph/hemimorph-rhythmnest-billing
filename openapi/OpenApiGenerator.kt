@@ -32,12 +32,14 @@ fun main(args: Array<String>) {
             val content = OpenApiJson.encodeToString(document)
 
             check(document.paths.containsKey("/guest/{userId}/bill"))
+            check(document.paths.containsKey("/guest/{userId}/profile"))
             check(document.paths.containsKey("/admin/rates"))
             check(document.paths.containsKey("/admin/debts"))
             check(content.contains("X-Operator-Id"))
             check(content.contains("X-Request-Timestamp"))
             check(content.contains("major-unit amount by 100"))
             check(content.contains("Charge for each started half hour"))
+            check(content.contains("contact"))
             check(!content.contains("processedAtMs"))
             check(!content.contains("Idempotency-Key"))
 

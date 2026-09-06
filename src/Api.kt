@@ -15,6 +15,7 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.doublereceive.DoubleReceive
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
 import io.ktor.server.request.receiveText
 import io.ktor.server.request.uri
 import io.ktor.server.response.respond
@@ -36,7 +37,16 @@ private val SensitiveHeaders = setOf("authorization", "cookie", "set-cookie")
 private val DetailedCallLogging = createApplicationPlugin("DetailedCallLogging") {
     onCall { call ->
         val body = if (call.request.httpMethod in MethodsWithBodies) {
-            runCatching { call.receiveText() }.getOrElse { "<unavailable:${it::class.simpleName}>" }
+            val receivedBody = runCatching { call.receiveText() }
+                .getOrElse { "<unavailable:${it::class.simpleName}>" }
+            if (call.request.httpMethod == HttpMethod.Put &&
+                call.request.path().startsWith("/guest/") &&
+                call.request.path().endsWith("/profile")
+            ) {
+                "<redacted>"
+            } else {
+                receivedBody
+            }
         } else {
             "<empty>"
         }

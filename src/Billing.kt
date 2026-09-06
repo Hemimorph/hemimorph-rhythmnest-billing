@@ -213,6 +213,68 @@ suspend fun DatabaseQueue.guestCount(): Long = execute("guestCount") {
     ActiveGuests.selectAll().count()
 }
 
+suspend fun DatabaseQueue.updateGuestProfile(
+    targetId: String,
+    operatorId: String,
+    contact: String?,
+    requestedAtMs: Long,
+): MutationResult = write(
+    "updateGuestProfile",
+    mapOf(
+        "targetId" to targetId,
+        "operatorId" to operatorId,
+        "requestedAtMs" to requestedAtMs,
+    ),
+) {
+    if (!canOperateGuest(operatorId, targetId)) {
+        insertOperation(
+            requestedAtMs,
+            operatorId,
+            targetId,
+            OperationType.GUEST_PROFILE_UPDATE,
+            false,
+            "NOT_SELF_OR_ADMIN",
+        )
+        return@write MutationResult.DENIED_PERMISSION
+    }
+
+    val existing = Balances.selectAll()
+        .where { Balances.userId eq targetId }
+        .singleOrNull()
+    val normalizedContact = contact?.trim()?.takeIf(String::isNotEmpty)
+    if (existing == null) {
+        Balances.insert {
+            it[userId] = targetId
+            it[amountMinor] = 0L
+            it[Balances.contact] = normalizedContact
+        }
+        insertOperation(
+            requestedAtMs,
+            operatorId,
+            targetId,
+            OperationType.GUEST_PROFILE_UPDATE,
+            true,
+            "",
+        )
+        MutationResult.APPLIED
+    } else if (contact == null || existing[Balances.contact] == normalizedContact) {
+        MutationResult.NO_CHANGE
+    } else {
+        Balances.update({ Balances.userId eq targetId }) {
+            it[Balances.contact] = normalizedContact
+        }
+        insertOperation(
+            requestedAtMs,
+            operatorId,
+            targetId,
+            OperationType.GUEST_PROFILE_UPDATE,
+            true,
+            "",
+        )
+        MutationResult.APPLIED
+    }
+}
+
 suspend fun DatabaseQueue.activeGuests(): List<ActiveGuest> = execute("activeGuests") {
     ActiveGuests.selectAll()
         .orderBy(

@@ -6,6 +6,7 @@ import ch.qos.logback.core.read.ListAppender
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
@@ -42,6 +43,27 @@ class LoggingTest {
     }
 
     @Test
+    fun `HTTP logs redact guest profile contact`() {
+        val messages = captureLogs("io.ktor.test") {
+            testApplication {
+                application { testRootModule("test-token") }
+
+                client.put("/guest/guest/profile") {
+                    bearerAuth("test-token")
+                    header("X-Operator-Id", "guest")
+                    header("X-Request-Timestamp", System.currentTimeMillis())
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"contact":"private-phone-or-qq"}""")
+                }
+            }
+        }
+
+        val message = messages.single { it.startsWith("HTTP request method=PUT") }
+        assertTrue(message.contains("requestBody=<redacted>"))
+        assertFalse(message.contains("private-phone-or-qq"))
+    }
+
+    @Test
     fun `database logs include operation input and output values`() {
         val queue = createTestDatabaseQueue()
         val messages = try {
@@ -59,6 +81,23 @@ class LoggingTest {
         assertTrue(message.contains("targetId=guest"))
         assertTrue(message.contains("delta=100"))
         assertTrue(message.contains("balanceAfter=100"))
+    }
+
+    @Test
+    fun `database logs do not include guest profile contact`() {
+        val queue = createTestDatabaseQueue()
+        val messages = try {
+            captureLogs(DatabaseQueue::class.java.name) {
+                runBlocking {
+                    queue.updateGuestProfile("guest", "guest", "private-phone-or-qq", 1_000)
+                }
+            }
+        } finally {
+            runBlocking { queue.shutdown() }
+        }
+
+        assertTrue(messages.any { it.contains("operation=updateGuestProfile") })
+        assertTrue(messages.none { it.contains("private-phone-or-qq") })
     }
 
     private fun captureLogs(loggerName: String, block: () -> Unit): List<String> {
