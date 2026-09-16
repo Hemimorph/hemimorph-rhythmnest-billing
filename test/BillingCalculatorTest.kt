@@ -67,15 +67,15 @@ class BillingCalculatorTest {
                 ZoneOffset.UTC,
             ),
         )
-        assertEquals(300, calculateBill(entered, calculated, listOf(day, night), ZoneOffset.UTC))
+        assertEquals(100, calculateBill(entered, calculated, listOf(day, night), ZoneOffset.UTC))
 
         assertEquals(
             BillCalculation(
                 periodCharges = listOf(
                     PeriodCharge(entered, utcMillis(2026, 1, 1, 18, 20), 100),
-                    PeriodCharge(utcMillis(2026, 1, 1, 18, 20), calculated, 200),
+                    PeriodCharge(utcMillis(2026, 1, 1, 18, 20), calculated, 0),
                 ),
-                totalAmount = 300,
+                totalAmount = 100,
             ),
             calculateBillBreakdown(entered, calculated, listOf(day, night), ZoneOffset.UTC),
         )
@@ -116,6 +116,36 @@ class BillingCalculatorTest {
 
         assertEquals(100, calculateBill(entered, entered + 30 * 60 * 1000, fullDay, ZoneOffset.UTC))
         assertEquals(200, calculateBill(entered, entered + 30 * 60 * 1000 + 1, fullDay, ZoneOffset.UTC))
+    }
+
+    @Test
+    fun `does not charge a final period shorter than five minutes`() {
+        val fullDay = listOf(RatePeriod(0, 1440, 100, -1))
+        val entered = utcMillis(2026, 1, 1, 10, 0)
+        val calculated = entered + 5 * 60 * 1000 - 1
+
+        assertEquals(
+            BillCalculation(
+                periodCharges = listOf(PeriodCharge(entered, calculated, 0)),
+                totalAmount = 0,
+            ),
+            calculateBillBreakdown(entered, calculated, fullDay, ZoneOffset.UTC),
+        )
+    }
+
+    @Test
+    fun `does not charge a final period lasting exactly five minutes`() {
+        val fullDay = listOf(RatePeriod(0, 1440, 100, -1))
+        val entered = utcMillis(2026, 1, 1, 10, 0)
+        val calculated = entered + 5L * 60L * 1000L
+
+        assertEquals(
+            BillCalculation(
+                periodCharges = listOf(PeriodCharge(entered, calculated, 0)),
+                totalAmount = 0,
+            ),
+            calculateBillBreakdown(entered, calculated, fullDay, ZoneOffset.UTC),
+        )
     }
 
     private fun utcMillis(

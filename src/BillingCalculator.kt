@@ -6,6 +6,7 @@ import java.util.Locale
 
 private const val MINUTES_PER_DAY = 24 * 60
 private const val HALF_HOUR_MILLIS = 30L * 60L * 1000L
+private const val MINIMUM_CHARGEABLE_PERIOD_MILLIS = 5L * 60L * 1000L
 
 data class RatePeriod(
     val startMinute: Int,
@@ -139,16 +140,23 @@ fun calculateBillBreakdown(
         }
         check(segmentEnd > segmentStart) { "Rate period did not advance billing calculation" }
 
-        val blocks = ceilingHalfHours(segmentEnd - segmentStart)
-        val rawAmount = try {
-            Math.multiplyExact(blocks, occurrence.period.amountPerHalfHour)
-        } catch (_: ArithmeticException) {
-            throw BillingOverflowException()
-        }
-        val periodAmount = if (occurrence.period.maxAmount == -1L) {
-            rawAmount
+        val segmentDuration = segmentEnd - segmentStart
+        val periodAmount = if (
+            segmentEnd == calculatedAtMs && segmentDuration <= MINIMUM_CHARGEABLE_PERIOD_MILLIS
+        ) {
+            0L
         } else {
-            minOf(rawAmount, occurrence.period.maxAmount)
+            val blocks = ceilingHalfHours(segmentDuration)
+            val rawAmount = try {
+                Math.multiplyExact(blocks, occurrence.period.amountPerHalfHour)
+            } catch (_: ArithmeticException) {
+                throw BillingOverflowException()
+            }
+            if (occurrence.period.maxAmount == -1L) {
+                rawAmount
+            } else {
+                minOf(rawAmount, occurrence.period.maxAmount)
+            }
         }
         total = try {
             Math.addExact(total, periodAmount)
