@@ -59,6 +59,7 @@ internal object Operations : Table("operations") {
     val billMinor = long("bill_minor").nullable()
     val deltaMinor = long("delta_minor").nullable()
     val balanceAfterMinor = long("balance_after_minor").nullable()
+    val affectsRevenue = bool("affects_revenue").nullable()
 
     override val primaryKey = PrimaryKey(requestedAtMs, operatorId)
 }

@@ -25,9 +25,10 @@ class BillingTest {
         val operations = queue.execute {
             Operations.selectAll()
                 .where { Operations.targetId eq "guest" }
-                .count()
+                .toList()
         }
-        assertEquals(2, operations)
+        assertEquals(2, operations.size)
+        assertTrue(operations.all { it[Operations.affectsRevenue] == null })
     }
 
     @Test
