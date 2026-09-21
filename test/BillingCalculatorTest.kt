@@ -110,12 +110,29 @@ class BillingCalculatorTest {
     }
 
     @Test
-    fun `rounds an exact half hour once and a partial excess twice`() {
+    fun `waives a final partial unit through five minutes`() {
         val fullDay = listOf(RatePeriod(0, 1440, 100, -1))
         val entered = utcMillis(2026, 1, 1, 10, 0)
 
         assertEquals(100, calculateBill(entered, entered + 30 * 60 * 1000, fullDay, ZoneOffset.UTC))
-        assertEquals(200, calculateBill(entered, entered + 30 * 60 * 1000 + 1, fullDay, ZoneOffset.UTC))
+        assertEquals(100, calculateBill(entered, entered + 30 * 60 * 1000 + 1, fullDay, ZoneOffset.UTC))
+        assertEquals(100, calculateBill(entered, entered + 35 * 60 * 1000, fullDay, ZoneOffset.UTC))
+        assertEquals(200, calculateBill(entered, entered + 35 * 60 * 1000 + 1, fullDay, ZoneOffset.UTC))
+    }
+
+    @Test
+    fun `waives a short final unit after multiple full units in one rate period`() {
+        val fullDay = listOf(RatePeriod(0, 1440, 750, -1))
+        val entered = utcMillis(2026, 9, 21, 10, 7)
+        val calculated = utcMillis(2026, 9, 21, 11, 39)
+
+        assertEquals(
+            BillCalculation(
+                periodCharges = listOf(PeriodCharge(entered, calculated, 2250)),
+                totalAmount = 2250,
+            ),
+            calculateBillBreakdown(entered, calculated, fullDay, ZoneOffset.UTC),
+        )
     }
 
     @Test

@@ -6,7 +6,7 @@ import java.util.Locale
 
 private const val MINUTES_PER_DAY = 24 * 60
 private const val HALF_HOUR_MILLIS = 30L * 60L * 1000L
-private const val MINIMUM_CHARGEABLE_PERIOD_MILLIS = 5L * 60L * 1000L
+private const val MAXIMUM_FREE_PARTIAL_BLOCK_MILLIS = 5L * 60L * 1000L
 
 data class RatePeriod(
     val startMinute: Int,
@@ -124,6 +124,9 @@ fun calculateBillBreakdown(
 
     val stayDuration = calculatedAtMs - enteredAtMs
     val completeBillingBlocks = stayDuration / HALF_HOUR_MILLIS
+    val finalPartialBlockDuration = stayDuration % HALF_HOUR_MILLIS
+    val waiveFinalPartialBlock =
+        finalPartialBlockDuration in 1L..MAXIMUM_FREE_PARTIAL_BLOCK_MILLIS
     var segmentStart = enteredAtMs
     var total = 0L
     val charges = mutableListOf<PeriodCharge>()
@@ -141,22 +144,21 @@ fun calculateBillBreakdown(
         check(segmentEnd > segmentStart) { "Rate period did not advance billing calculation" }
 
         val segmentDuration = segmentEnd - segmentStart
-        val periodAmount = if (
-            segmentEnd == calculatedAtMs && segmentDuration <= MINIMUM_CHARGEABLE_PERIOD_MILLIS
-        ) {
-            0L
+        val blocks = ceilingHalfHours(segmentDuration)
+        val chargeableBlocks = if (segmentEnd == calculatedAtMs && waiveFinalPartialBlock) {
+            blocks - 1
         } else {
-            val blocks = ceilingHalfHours(segmentDuration)
-            val rawAmount = try {
-                Math.multiplyExact(blocks, occurrence.period.amountPerHalfHour)
-            } catch (_: ArithmeticException) {
-                throw BillingOverflowException()
-            }
-            if (occurrence.period.maxAmount == -1L) {
-                rawAmount
-            } else {
-                minOf(rawAmount, occurrence.period.maxAmount)
-            }
+            blocks
+        }
+        val rawAmount = try {
+            Math.multiplyExact(chargeableBlocks, occurrence.period.amountPerHalfHour)
+        } catch (_: ArithmeticException) {
+            throw BillingOverflowException()
+        }
+        val periodAmount = if (occurrence.period.maxAmount == -1L) {
+            rawAmount
+        } else {
+            minOf(rawAmount, occurrence.period.maxAmount)
         }
         total = try {
             Math.addExact(total, periodAmount)

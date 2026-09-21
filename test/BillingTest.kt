@@ -308,17 +308,17 @@ class BillingTest {
 
         val bill = checkNotNull(queue.bill("guest", "guest", calculatedAt).value)
         assertTrue(bill.active)
-        assertEquals(200, bill.amount)
+        assertEquals(100, bill.amount)
 
         assertEquals(
             MutationResult.APPLIED,
             queue.logout("guest", "guest", "settlement", calculatedAt).status,
         )
-        assertEquals(-200, queue.balance("guest", "guest", calculatedAt + 1).value)
+        assertEquals(-100, queue.balance("guest", "guest", calculatedAt + 1).value)
         val changes = checkNotNull(queue.balanceChanges("guest", "guest", -1, calculatedAt + 2).value)
         assertEquals(1, changes.size)
         assertEquals(OperationType.LOGOUT, changes.single().type)
-        assertEquals(-200, changes.single().delta)
+        assertEquals(-100, changes.single().delta)
     }
 
     @Test
