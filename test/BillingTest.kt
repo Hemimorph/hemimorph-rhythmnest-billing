@@ -346,7 +346,7 @@ class BillingTest {
             MutationResult.APPLIED,
             queue.replaceRates(period, "admin", "update", 1_001),
         )
-        assertEquals(period, queue.rates())
+        assertEquals(RateConfiguration(period, -1), queue.rates())
 
         queue.adjustBalance("guest", "admin", -100, "debt", 1_002)
         assertFalse(queue.debts("outsider", 1_003).allowed)

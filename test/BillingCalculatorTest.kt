@@ -110,6 +110,65 @@ class BillingCalculatorTest {
     }
 
     @Test
+    fun `applies the daily cap across rate periods and midnight`() {
+        val entered = utcMillis(2026, 1, 1, 17, 50)
+        val calculated = utcMillis(2026, 1, 2, 2, 30)
+        val periods = listOf(day, night.copy(maxAmount = 400))
+
+        val capped = calculateBillBreakdown(entered, calculated, periods, ZoneOffset.UTC, dailyMaxAmount = 600)
+        assertEquals(
+            BillCalculation(listOf(PeriodCharge(entered, calculated, 600, dailyCapApplied = true)), 600),
+            capped,
+        )
+
+        val uncapped = calculateBillBreakdown(entered, calculated, periods, ZoneOffset.UTC, dailyMaxAmount = 601)
+        assertEquals(listOf(100L, 400L, 100L), uncapped.periodCharges.map(PeriodCharge::amount))
+        assertEquals(600, uncapped.totalAmount)
+    }
+
+    @Test
+    fun `starts a new daily cap exactly 24 hours after entry`() {
+        val entered = utcMillis(2026, 1, 1, 23, 50)
+        val nextWindow = utcMillis(2026, 1, 2, 23, 50)
+        val calculated = utcMillis(2026, 1, 3, 0, 26)
+        val periods = listOf(day, night)
+
+        assertEquals(
+            BillCalculation(
+                listOf(
+                    PeriodCharge(entered, nextWindow, 500, dailyCapApplied = true),
+                    PeriodCharge(nextWindow, calculated, 400),
+                ),
+                900,
+            ),
+            calculateBillBreakdown(entered, calculated, periods, ZoneOffset.UTC, dailyMaxAmount = 500),
+        )
+        val nextCapped = utcMillis(2026, 1, 3, 0, 56)
+        assertEquals(
+            BillCalculation(
+                listOf(
+                    PeriodCharge(entered, nextWindow, 500, dailyCapApplied = true),
+                    PeriodCharge(nextWindow, nextCapped, 500, dailyCapApplied = true),
+                ),
+                1000,
+            ),
+            calculateBillBreakdown(entered, nextCapped, periods, ZoneOffset.UTC, dailyMaxAmount = 500),
+        )
+        val nextFree = utcMillis(2026, 1, 2, 23, 55)
+        assertEquals(500, calculateBill(entered, nextFree, periods, ZoneOffset.UTC, dailyMaxAmount = 500))
+    }
+
+    @Test
+    fun `applies a period cap once when its occurrence spans two daily windows`() {
+        val entered = utcMillis(2026, 1, 1, 10, 0)
+        val calculated = utcMillis(2026, 1, 2, 12, 0)
+        val periods = listOf(RatePeriod(0, 1440, 100, 400))
+
+        assertEquals(800, calculateBill(entered, calculated, periods, ZoneOffset.UTC, dailyMaxAmount = 900))
+        assertEquals(800, calculateBill(entered, calculated, periods, ZoneOffset.UTC, dailyMaxAmount = -1))
+    }
+
+    @Test
     fun `waives a final partial unit through five minutes`() {
         val fullDay = listOf(RatePeriod(0, 1440, 100, -1))
         val entered = utcMillis(2026, 1, 1, 10, 0)

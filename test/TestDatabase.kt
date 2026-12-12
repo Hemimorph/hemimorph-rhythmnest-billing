@@ -19,7 +19,7 @@ fun createTestDatabaseQueue(
         driver = "org.h2.Driver",
     )
     transaction(database) {
-        SchemaUtils.create(Administrators, ActiveGuests, Balances, Rates, Operations)
+        SchemaUtils.create(Administrators, ActiveGuests, Balances, Rates, RateSettings, Operations)
         Administrators.insert { it[userId] = initialAdminId }
         if (seedRates) {
             Rates.insert {

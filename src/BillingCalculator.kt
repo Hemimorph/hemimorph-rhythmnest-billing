@@ -6,6 +6,7 @@ import java.util.Locale
 
 private const val MINUTES_PER_DAY = 24 * 60
 private const val HALF_HOUR_MILLIS = 30L * 60L * 1000L
+private const val DAY_MILLIS = 48 * HALF_HOUR_MILLIS
 private const val MAXIMUM_FREE_PARTIAL_BLOCK_MILLIS = 5L * 60L * 1000L
 
 data class RatePeriod(
@@ -19,6 +20,7 @@ data class PeriodCharge(
     val startedAtMs: Long,
     val endedAtMs: Long,
     val amount: Long,
+    val dailyCapApplied: Boolean = false,
 )
 
 data class BillCalculation(
@@ -52,6 +54,10 @@ fun parseRateTime(value: String, maximumMinute: Int, fieldName: String): Int {
 }
 
 fun formatRateTime(minute: Int): String = String.format(Locale.ROOT, "%02d%02d", minute / 60, minute % 60)
+
+internal fun validateDailyMaxAmount(amount: Long) {
+    if (amount < -1L) throw RateValidationException("dailyMaxAmount must be -1 or non-negative")
+}
 
 fun validateRatePeriods(periods: List<RatePeriod>): List<RatePeriod> {
     if (periods.isEmpty()) throw RateValidationException("At least one rate period is required")
@@ -109,16 +115,19 @@ fun calculateBill(
     calculatedAtMs: Long,
     periods: List<RatePeriod>,
     zoneId: ZoneId,
-): Long = calculateBillBreakdown(enteredAtMs, calculatedAtMs, periods, zoneId).totalAmount
+    dailyMaxAmount: Long = -1,
+): Long = calculateBillBreakdown(enteredAtMs, calculatedAtMs, periods, zoneId, dailyMaxAmount).totalAmount
 
 fun calculateBillBreakdown(
     enteredAtMs: Long,
     calculatedAtMs: Long,
     periods: List<RatePeriod>,
     zoneId: ZoneId,
+    dailyMaxAmount: Long = -1,
 ): BillCalculation {
     require(enteredAtMs >= 0) { "enteredAtMs must not be negative" }
     require(calculatedAtMs >= enteredAtMs) { "calculatedAtMs must not precede enteredAtMs" }
+    validateDailyMaxAmount(dailyMaxAmount)
     if (calculatedAtMs == enteredAtMs) return BillCalculation(emptyList(), 0)
     val validatedPeriods = validateRatePeriods(periods)
 
@@ -127,6 +136,12 @@ fun calculateBillBreakdown(
     val finalPartialBlockDuration = stayDuration % HALF_HOUR_MILLIS
     val waiveFinalPartialBlock =
         finalPartialBlockDuration in 1L..MAXIMUM_FREE_PARTIAL_BLOCK_MILLIS
+    val windowDuration = if (dailyMaxAmount == -1L) stayDuration else DAY_MILLIS
+    var windowStart = enteredAtMs
+    var windowEnd = windowStart + minOf(windowDuration, stayDuration)
+    var windowAmount = 0L
+    var windowFirstCharge = 0
+    var periodCharged = 0L
     var segmentStart = enteredAtMs
     var total = 0L
     val charges = mutableListOf<PeriodCharge>()
@@ -136,11 +151,12 @@ fun calculateBillBreakdown(
         // boundary measured from entry, so one unit is never charged twice.
         val boundaryOffset = occurrence.endedAtMs - enteredAtMs
         val blocksUntilBoundary = ceilingHalfHours(boundaryOffset)
-        val segmentEnd = if (blocksUntilBoundary <= completeBillingBlocks) {
+        val periodEnd = if (blocksUntilBoundary <= completeBillingBlocks) {
             enteredAtMs + blocksUntilBoundary * HALF_HOUR_MILLIS
         } else {
             calculatedAtMs
         }
+        val segmentEnd = minOf(periodEnd, windowEnd)
         check(segmentEnd > segmentStart) { "Rate period did not advance billing calculation" }
 
         val segmentDuration = segmentEnd - segmentStart
@@ -150,25 +166,60 @@ fun calculateBillBreakdown(
         } else {
             blocks
         }
-        val rawAmount = try {
-            Math.multiplyExact(chargeableBlocks, occurrence.period.amountPerHalfHour)
-        } catch (_: ArithmeticException) {
-            throw BillingOverflowException()
+        val dailyRemaining = if (dailyMaxAmount == -1L) -1L else dailyMaxAmount - windowAmount
+        val periodLimit = occurrence.period.maxAmount
+        val periodRemaining = if (periodLimit == -1L) -1L else periodLimit - periodCharged
+        val calculationLimit = when {
+            dailyMaxAmount == -1L -> -1L
+            periodRemaining != -1L -> periodRemaining
+            else -> dailyRemaining
         }
-        val periodAmount = if (occurrence.period.maxAmount == -1L) {
-            rawAmount
+        val rawAmount = chargeForBlocks(
+            chargeableBlocks,
+            occurrence.period.amountPerHalfHour,
+            calculationLimit,
+        )
+        val periodAmount = if (periodRemaining == -1L) rawAmount else minOf(rawAmount, periodRemaining)
+        val amount = if (dailyRemaining == -1L) periodAmount else minOf(periodAmount, dailyRemaining)
+        // A rate-period occurrence can span two 24-hour windows. Carry its
+        // regular charge across the boundary so its own cap still applies once.
+        periodCharged = if (segmentEnd < periodEnd && periodLimit != -1L) {
+            periodCharged + periodAmount
         } else {
-            minOf(rawAmount, occurrence.period.maxAmount)
+            0L
         }
-        total = try {
-            Math.addExact(total, periodAmount)
-        } catch (_: ArithmeticException) {
-            throw BillingOverflowException()
+
+        windowAmount = addCharges(windowAmount, amount)
+        charges += PeriodCharge(segmentStart, segmentEnd, amount)
+        if (segmentEnd == windowEnd) {
+            if (windowAmount == dailyMaxAmount) {
+                charges.subList(windowFirstCharge, charges.size).clear()
+                charges += PeriodCharge(windowStart, windowEnd, windowAmount, dailyCapApplied = true)
+            }
+            total = addCharges(total, windowAmount)
+            windowStart = windowEnd
+            windowEnd = windowStart + minOf(windowDuration, calculatedAtMs - windowStart)
+            windowAmount = 0L
+            windowFirstCharge = charges.size
         }
-        charges += PeriodCharge(segmentStart, segmentEnd, periodAmount)
         segmentStart = segmentEnd
     }
     return BillCalculation(charges, total)
+}
+
+private fun chargeForBlocks(blocks: Long, amountPerHalfHour: Long, limit: Long): Long {
+    if (limit >= 0 && blocks > 0 && amountPerHalfHour > limit / blocks) return limit
+    return try {
+        Math.multiplyExact(blocks, amountPerHalfHour)
+    } catch (_: ArithmeticException) {
+        throw BillingOverflowException()
+    }
+}
+
+private fun addCharges(total: Long, amount: Long): Long = try {
+    Math.addExact(total, amount)
+} catch (_: ArithmeticException) {
+    throw BillingOverflowException()
 }
 
 private fun findRateOccurrence(

@@ -48,6 +48,15 @@ internal object Rates : Table("rates") {
     override val primaryKey = PrimaryKey(startMinute)
 }
 
+internal object RateSettings : Table("rate_settings") {
+    const val SINGLETON_ID = 1
+
+    val id = integer("id")
+    val dailyMaxAmount = long("daily_max_amount")
+
+    override val primaryKey = PrimaryKey(id)
+}
+
 internal object Operations : Table("operations") {
     val requestedAtMs = long("requested_at_ms")
     val processedAtMs = long("processed_at_ms")

@@ -29,6 +29,8 @@ private const val DEFAULT_CHANGE_LIMIT = 5
 private const val MAX_IDENTIFIER_LENGTH = 128
 private const val MINOR_UNIT_DESCRIPTION =
     "Integer in the smallest currency unit (major-unit amount multiplied by 100); for example, 1.00 is 100."
+private const val DAILY_MAX_AMOUNT_DESCRIPTION =
+    "Maximum charge for each consecutive 24-hour window from entry, or -1 for no daily cap. $MINOR_UNIT_DESCRIPTION"
 
 @Serializable
 private data class OperationRequest(val note: String = "")
@@ -70,7 +72,10 @@ private data class RatePeriodRequest(
 
 @Serializable
 private data class RatesUpdateRequest(
-    val periods: List<RatePeriodRequest>,
+    @JsonSchema.Description("Replacement rate periods. Omit to keep the current periods.")
+    val periods: List<RatePeriodRequest>? = null,
+    @JsonSchema.Description("$DAILY_MAX_AMOUNT_DESCRIPTION Omit to keep the current daily cap.")
+    val dailyMaxAmount: Long? = null,
     val note: String = "",
 )
 
@@ -137,8 +142,10 @@ private data class PeriodChargeResponse(
     @JsonSchema.Format("int64")
     @JsonSchema.Description("Unix timestamp in milliseconds since 1970-01-01T00:00:00Z (UTC).")
     val endedAtMs: Long,
-    @JsonSchema.Description("Charge for this rate-period occurrence. $MINOR_UNIT_DESCRIPTION")
+    @JsonSchema.Description("Charge for this rate period or capped 24-hour window. $MINOR_UNIT_DESCRIPTION")
     val amount: Long,
+    @JsonSchema.Description("True when this charge replaces all rate-period charges in a 24-hour window.")
+    val dailyCapApplied: Boolean = false,
 )
 
 @Serializable
@@ -171,6 +178,8 @@ private data class RatePeriodResponse(
 private data class RatesResponse(
     val timeZone: String,
     val periods: List<RatePeriodResponse>,
+    @JsonSchema.Description(DAILY_MAX_AMOUNT_DESCRIPTION)
+    val dailyMaxAmount: Long,
 )
 
 @Serializable
@@ -215,7 +224,7 @@ fun Application.configureRouting() {
 
         get("/admin/rates") {
             val rates = databaseQueue.rates()
-            if (rates.isEmpty()) throw RateConfigurationNotFoundException()
+            if (rates.periods.isEmpty()) throw RateConfigurationNotFoundException()
             call.respond(rates.toResponse(databaseQueue.zoneId.id))
         }.describe {
             documentedOperation("Get rates", "admin")
@@ -331,13 +340,7 @@ fun Application.configureRouting() {
                                 userId = userId,
                                 enteredAtMs = checkout.enteredAtMs,
                                 exitedAtMs = checkout.exitedAtMs,
-                                periodCharges = checkout.periodCharges.map { charge ->
-                                    PeriodChargeResponse(
-                                        startedAtMs = charge.startedAtMs,
-                                        endedAtMs = charge.endedAtMs,
-                                        amount = charge.amount,
-                                    )
-                                },
+                                periodCharges = checkout.periodCharges.map(PeriodCharge::toResponse),
                                 totalAmount = checkout.totalAmount,
                                 remainingBalance = checkout.balanceAfter,
                             ),
@@ -347,7 +350,7 @@ fun Application.configureRouting() {
                         jsonRequest<OperationRequest>()
                         jsonResponses<CheckoutResponse>(
                             HttpStatusCode.OK,
-                            "Checkout receipt with per-period charges",
+                            "Checkout receipt with rate-period or daily-cap charges",
                             HttpStatusCode.BadRequest,
                             HttpStatusCode.Unauthorized,
                             HttpStatusCode.Forbidden,
@@ -369,13 +372,7 @@ fun Application.configureRouting() {
                                 userId = userId,
                                 enteredAtMs = checkNotNull(bill.enteredAtMs),
                                 calculatedAtMs = bill.calculatedAtMs,
-                                periodCharges = bill.periodCharges.map { charge ->
-                                    PeriodChargeResponse(
-                                        startedAtMs = charge.startedAtMs,
-                                        endedAtMs = charge.endedAtMs,
-                                        amount = charge.amount,
-                                    )
-                                },
+                                periodCharges = bill.periodCharges.map(PeriodCharge::toResponse),
                                 amount = bill.amount,
                             ),
                         )
@@ -452,20 +449,21 @@ fun Application.configureRouting() {
             put("/admin/rates") {
                 val requestedAtMs = call.requireRequestTimestamp()
                 val operatorId = call.requireOperatorId()
-                val request = call.receive<RatesUpdateRequest>().validated()
+                val request = call.receive<RatesUpdateRequest>()
                 databaseQueue.replaceRates(
-                    periods = request.periods.map(RatePeriodRequest::toRatePeriod),
+                    periods = request.periods?.map(RatePeriodRequest::toRatePeriod),
                     operatorId = operatorId,
-                    note = request.note,
+                    note = request.note.trim(),
                     requestedAtMs = requestedAtMs,
+                    dailyMaxAmount = request.dailyMaxAmount,
                 ).requireAllowed()
                 call.respond(HttpStatusCode.NoContent)
             }.describe {
-                documentedOperation("Replace rates", "admin", operatorId = true)
+                documentedOperation("Update rate periods or daily cap", "admin", operatorId = true)
                 jsonRequest<RatesUpdateRequest>()
                 emptyResponses(
                     HttpStatusCode.NoContent,
-                    "Rate configuration replaced",
+                    "Rate configuration updated",
                     HttpStatusCode.BadRequest,
                     HttpStatusCode.Unauthorized,
                     HttpStatusCode.Forbidden,
@@ -767,13 +765,6 @@ private fun BalanceAdjustmentRequest.validated(): BalanceAdjustmentRequest {
     return copy(reason = reason.trim())
 }
 
-private fun RatesUpdateRequest.validated(): RatesUpdateRequest = copy(
-    periods = periods.also { requests ->
-        validateRatePeriods(requests.map(RatePeriodRequest::toRatePeriod))
-    },
-    note = note.trim(),
-)
-
 private fun RatePeriodRequest.toRatePeriod(): RatePeriod = RatePeriod(
     startMinute = parseRateTime(start, 24 * 60, "start"),
     endMinute = parseRateTime(end, 48 * 60, "end"),
@@ -781,9 +772,9 @@ private fun RatePeriodRequest.toRatePeriod(): RatePeriod = RatePeriod(
     maxAmount = maxAmount,
 )
 
-private fun List<RatePeriod>.toResponse(timeZone: String): RatesResponse = RatesResponse(
+private fun RateConfiguration.toResponse(timeZone: String): RatesResponse = RatesResponse(
     timeZone = timeZone,
-    periods = map { period ->
+    periods = periods.map { period ->
         RatePeriodResponse(
             start = formatRateTime(period.startMinute),
             end = formatRateTime(period.endMinute),
@@ -791,6 +782,14 @@ private fun List<RatePeriod>.toResponse(timeZone: String): RatesResponse = Rates
             maxAmount = period.maxAmount,
         )
     },
+    dailyMaxAmount = dailyMaxAmount,
+)
+
+private fun PeriodCharge.toResponse(): PeriodChargeResponse = PeriodChargeResponse(
+    startedAtMs = startedAtMs,
+    endedAtMs = endedAtMs,
+    amount = amount,
+    dailyCapApplied = dailyCapApplied,
 )
 
 private fun String?.validatedIdentifier(name: String): String {

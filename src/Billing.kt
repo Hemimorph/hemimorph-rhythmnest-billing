@@ -11,6 +11,7 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.sql.SQLException
+import java.time.ZoneId
 
 data class BalanceChange(
     val requestedAtMs: Long,
@@ -163,15 +164,8 @@ suspend fun DatabaseQueue.logout(
     if (existing == null) {
         LogoutResult(MutationResult.NO_CHANGE, null)
     } else {
-        val periods = loadRates()
-        if (periods.isEmpty()) throw RateConfigurationNotFoundException()
         val enteredAtMs = existing[ActiveGuests.enteredAtMs]
-        val bill = calculateBillBreakdown(
-            enteredAtMs = enteredAtMs,
-            calculatedAtMs = requestedAtMs,
-            periods = periods,
-            zoneId = zoneId,
-        )
+        val bill = calculateGuestBill(enteredAtMs, requestedAtMs, zoneId)
         val balanceRow = Balances.selectAll()
             .where { Balances.userId eq targetId }
             .singleOrNull()
@@ -408,10 +402,8 @@ suspend fun DatabaseQueue.bill(
     if (active == null) {
         AccessResult(true, Bill(false, null, calculatedAtMs, emptyList(), 0))
     } else {
-        val periods = loadRates()
-        if (periods.isEmpty()) throw RateConfigurationNotFoundException()
         val enteredAtMs = active[ActiveGuests.enteredAtMs]
-        val calculation = calculateBillBreakdown(enteredAtMs, calculatedAtMs, periods, zoneId)
+        val calculation = calculateGuestBill(enteredAtMs, calculatedAtMs, zoneId)
         AccessResult(
             true,
             Bill(
@@ -423,6 +415,16 @@ suspend fun DatabaseQueue.bill(
             ),
         )
     }
+}
+
+private fun JdbcTransaction.calculateGuestBill(
+    enteredAtMs: Long,
+    calculatedAtMs: Long,
+    zoneId: ZoneId,
+): BillCalculation {
+    val rates = loadRateConfiguration()
+    if (rates.periods.isEmpty()) throw RateConfigurationNotFoundException()
+    return calculateBillBreakdown(enteredAtMs, calculatedAtMs, rates.periods, zoneId, rates.dailyMaxAmount)
 }
 
 suspend fun DatabaseQueue.adjustBalance(

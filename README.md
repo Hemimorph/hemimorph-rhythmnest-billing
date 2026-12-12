@@ -96,6 +96,14 @@ local rate-period boundary falls inside a unit, the new rate starts at the next
 entry-aligned unit. A final partial unit of five minutes or less is free; a
 longer final partial unit is charged as one started unit.
 
+The daily cap applies to consecutive 24-hour windows starting at entry, including
+the final partial window. A window that reaches the cap appears as a single
+daily-cap charge. Each rate-period cap still applies once per occurrence, even
+when that occurrence crosses a 24-hour boundary. Set `dailyMaxAmount` to `-1` to
+disable the daily cap. `PUT /admin/rates` accepts `periods`, `dailyMaxAmount`, or
+both. Omitted settings retain their existing values. Monetary values use minor
+units.
+
 Guest phone numbers, QQ numbers, or other contact text are stored in the
 nullable `balances.contact` column. The API provides authenticated read and
 write operations for this field; administrators can also query it directly:

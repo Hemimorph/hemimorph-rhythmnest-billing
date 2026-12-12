@@ -438,6 +438,76 @@ class ApiRoutingTest {
     }
 
     @Test
+    fun `updates caps independently and settles the daily cap as a single charge`() = testApplication {
+        val queue = createTestDatabaseQueue()
+        application { rootModule(queue, "test-token") }
+
+        try {
+            val now = System.currentTimeMillis()
+            val enteredAtMs = now - 36 * 60 * 1000
+            var requestedAtMs = now
+            queue.login("guest", "guest", "enter", enteredAtMs)
+
+            suspend fun updateRates(body: String, operator: String = "admin") = client.request("/admin/rates") {
+                method = HttpMethod.Put
+                bearerAuth("test-token")
+                header("X-Operator-Id", operator)
+                header("X-Request-Timestamp", requestedAtMs++)
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }.status
+
+            assertEquals(HttpStatusCode.Forbidden, updateRates("""{"dailyMaxAmount":100}""", "outsider"))
+            assertEquals(HttpStatusCode.OK, client.request("/admin/rates").status)
+            assertEquals(-1L, queue.rates().dailyMaxAmount)
+            val originalPeriods = queue.rates().periods
+
+            assertEquals(HttpStatusCode.NoContent, updateRates("""{"dailyMaxAmount":150}"""))
+            assertEquals(RateConfiguration(originalPeriods, 150), queue.rates())
+            assertEquals(HttpStatusCode.BadRequest, updateRates("""{"dailyMaxAmount":-2}"""))
+            assertEquals(HttpStatusCode.BadRequest, updateRates("{}"))
+
+            val newPeriods = """{"periods":[{"start":"0000","end":"2400","amountPerHalfHour":100,"maxAmount":7900}]}"""
+            assertEquals(HttpStatusCode.NoContent, updateRates(newPeriods))
+            val rates = client.request("/admin/rates").bodyAsText()
+            assertTrue(rates.contains("\"dailyMaxAmount\":150"))
+            assertTrue(rates.contains("\"maxAmount\":7900"))
+
+            val bill = client.request("/guest/guest/bill") {
+                bearerAuth("test-token")
+                header("X-Operator-Id", "guest")
+                header("X-Request-Timestamp", now)
+            }
+            assertEquals(HttpStatusCode.OK, bill.status)
+            val charge = """{"startedAtMs":$enteredAtMs,"endedAtMs":$now,"amount":150,"dailyCapApplied":true}"""
+            assertEquals(
+                """{"userId":"guest","enteredAtMs":$enteredAtMs,"calculatedAtMs":$now,"periodCharges":[$charge],"amount":150}""",
+                bill.bodyAsText(),
+            )
+
+            val logout = client.request("/guest/guest/logout") {
+                method = HttpMethod.Put
+                bearerAuth("test-token")
+                header("X-Operator-Id", "guest")
+                header("X-Request-Timestamp", now)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.OK, logout.status)
+            assertEquals(
+                """{"userId":"guest","enteredAtMs":$enteredAtMs,"exitedAtMs":$now,"periodCharges":[$charge],"totalAmount":150,"remainingBalance":-150}""",
+                logout.bodyAsText(),
+            )
+            assertEquals(-150L, queue.balance("guest", "guest", now + 1).value)
+
+            assertEquals(HttpStatusCode.NoContent, updateRates("""{"dailyMaxAmount":-1}"""))
+            assertEquals(RateConfiguration(listOf(RatePeriod(0, 1440, 100, 7900)), -1), queue.rates())
+        } finally {
+            queue.shutdown()
+        }
+    }
+
+    @Test
     fun `negative balance returns payment required on login`() = testApplication {
         val queue = createTestDatabaseQueue()
         queue.adjustBalance("guest", "admin", -100, "debt", 1_000)
